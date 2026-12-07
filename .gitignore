@@ -1,0 +1,17 @@
+# .NET
+bin/
+obj/
+*.db
+*.db-shm
+*.db-wal
+TestResults/
+
+# Java
+client/target/
+
+# Editors and OS
+.idea/
+.vs/
+.vscode/
+*.user
+.DS_Store

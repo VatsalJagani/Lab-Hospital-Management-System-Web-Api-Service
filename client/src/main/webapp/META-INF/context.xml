@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Context>
+  <!-- SameSite=Lax on the session cookie; sessions are not written to disk between restarts. -->
+  <CookieProcessor className="org.apache.tomcat.util.http.Rfc6265CookieProcessor" sameSiteCookies="lax"/>
+  <Manager pathname=""/>
+</Context>

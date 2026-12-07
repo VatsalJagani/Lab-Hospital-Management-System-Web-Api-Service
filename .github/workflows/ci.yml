@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  api:
+    name: API (.NET 10)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Build
+        run: dotnet build Hms.slnx -warnaserror
+      - name: Test
+        run: dotnet test --solution Hms.slnx --no-build
+      - name: Check for known vulnerable packages
+        run: |
+          dotnet list Hms.slnx package --vulnerable --include-transitive | tee vulnerable.txt
+          if grep -q "has the following vulnerable packages" vulnerable.txt; then exit 1; fi
+
+  client:
+    name: Web client (Java 21) against the real API
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: client/pom.xml
+      - name: Start the API with its demo data
+        run: |
+          dotnet build api/Hms.Api.csproj
+          nohup dotnet run --project api/Hms.Api.csproj --no-build --no-launch-profile > api.log 2>&1 &
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:5027/health; then exit 0; fi
+            sleep 2
+          done
+          cat api.log
+          exit 1
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ASPNETCORE_URLS: http://127.0.0.1:5027
+          ConnectionStrings__Hms: Data Source=${{ runner.temp }}/hms-ci.db
+          Hms__TrustedProxies__0: 127.0.0.1
+      - name: Build and test the client, including end-to-end tests
+        working-directory: client
+        run: mvn -B -ntp verify
+        env:
+          HMS_E2E_API: http://127.0.0.1:5027
+      - name: Check every end-to-end test ran
+        working-directory: client
+        run: |
+          grep -q 'tests="4"' target/surefire-reports/TEST-hms.EndToEndTest.xml
+          grep -q 'skipped="0"' target/surefire-reports/TEST-hms.EndToEndTest.xml
+      - name: API log
+        if: always()
+        run: cat api.log || true
+      - name: Keep test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: client-test-reports
+          path: client/target/surefire-reports
+          retention-days: 7
